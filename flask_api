@@ -1,0 +1,163 @@
+from flask import Flask, jsonify, request
+import pandas as pd
+from datetime import datetime
+import re
+
+app = Flask(__name__)
+
+# CSV 읽기 (서버 시작할 때 한 번만 로드)
+happy_df = pd.read_csv("datasets/happy_meal.csv")
+hyo_df = pd.read_csv("datasets/hyo_meal.csv")
+schedule_df = pd.read_csv("datasets/semester_schedule.csv")
+
+
+# 서버 확인용
+@app.route("/", methods=["GET"])
+def home():
+    return "서버 실행중"
+
+
+# 행복기숙사 식단
+@app.route("/happy_meal", methods=["POST"])
+def happy_meal():
+    today = datetime.now()
+    today_str = f"{today.year}년 {today.month}월 {today.day}일"
+
+    today_meals = happy_df[happy_df["date"] == today_str]
+
+    if today_meals.empty:
+        text = f"🍽 행복기숙사 식단\n\n{today_str}\n등록된 식단이 없습니다."
+    else:
+        text = f"🍽 행복기숙사 식단 ({today_str})\n\n"
+        for _, row in today_meals.iterrows():
+            menu = str(row["menu"]).replace(",  ", "\n")
+            text += f"[{row['meal_type']}]\n"
+            text += f"{menu}\n\n"
+
+    return jsonify({
+        "version": "2.0",
+        "template": {
+            "outputs": [{"simpleText": {"text": text.strip()}}]
+        }
+    })
+
+
+# 효민기숙사 식단
+@app.route("/hyo_meal", methods=["POST"])
+def hyo_meal():
+    today = datetime.now()
+    today_str = f"{today.year}년 {today.month}월 {today.day}일"
+
+    today_meals = hyo_df[hyo_df["date"] == today_str]
+
+    if today_meals.empty:
+        text = f"{today_str}\n\n등록된 식단이 없습니다."
+    else:
+        text = f"🍽 효민기숙사 식단 ({today_str})\n\n"
+        for _, row in today_meals.iterrows():
+            text += f"[{row['meal_type']}]\n"
+            text += f"{row['menu']}\n\n"
+
+    return jsonify({
+        "version": "2.0",
+        "template": {
+            "outputs": [{"simpleText": {"text": text.strip()}}]
+        }
+    })
+
+
+# 학사일정
+@app.route("/schedule", methods=["POST"])
+def schedule():
+    today = datetime.now()
+    today_month = today.month
+    today_day = today.day
+
+    matched_events = []
+
+    for _, row in schedule_df.iterrows():
+        date_str = str(row["date"]).strip()
+
+        # 단일 날짜 (예: 5월 5일)
+        single_match = re.match(r"(\d+)월\s*(\d+)일$", date_str)
+        if single_match:
+            month = int(single_match.group(1))
+            day = int(single_match.group(2))
+            if month == today_month and day == today_day:
+                matched_events.append(row["event"])
+            continue
+
+        # 기간 날짜 (예: 5월 1일 ~ 5일)
+        range_match = re.match(r"(\d+)월\s*(\d+)\s*~\s*(\d+)일", date_str)
+        if range_match:
+            month = int(range_match.group(1))
+            start_day = int(range_match.group(2))
+            end_day = int(range_match.group(3))
+            if month == today_month and start_day <= today_day <= end_day:
+                matched_events.append(row["event"])
+
+    if matched_events:
+        text = (
+                f"📅 {today_month}월 {today_day}일 학사일정\n\n"
+                + "\n".join(f"• {event}" for event in matched_events)
+        )
+    else:
+        text = f"📅 {today_month}월 {today_day}일\n\n등록된 학사일정이 없습니다."
+
+    return jsonify({
+        "version": "2.0",
+        "template": {
+            "outputs": [{"simpleText": {"text": text.strip()}}]
+        }
+    })
+
+
+# 학교 공지사항 (가이드 위반 해결 버전)
+@app.route("/notice", methods=["POST"])
+def notice():
+    # 동의대학교 실제 공지사항 주소
+    academic_url = "https://www.deu.ac.kr/www/deu-notice.do"
+    scholarship_url = "https://www.deu.ac.kr/www/deu-scholarship.do"
+    dormitory_url = "https://www.deu.ac.kr/www/deu-dormitory.do"
+    education_url = "https://www.deu.ac.kr/www/deu-education.do"
+
+    return jsonify({
+        "version": "2.0",
+        "template": {
+            "outputs": [
+                {
+                    "listCard": {
+                        "header": {
+                            "title": "📢 학교 공지사항 안내"
+                        },
+                        "items": [
+                            {
+                                "title": "🏫 일반 공지",
+                                "description": "학사 및 일반 공지사항 바로가기",
+                                "link": {"web": academic_url}
+                            },
+                            {
+                                "title": "🎓 장학 공지",
+                                "description": "장학 관련 공지사항 바로가기",
+                                "link": {"web": scholarship_url}
+                            },
+                            {
+                                "title": "🏢 기숙사 공지",
+                                "description": "효민기숙사 공지사항 바로가기",
+                                "link": {"web": dormitory_url}
+                            },
+                            {
+                                "title": "📖 교육/모집 공지",
+                                "description": "교육 및 모집 공지사항 바로가기",
+                                "link": {"web": education_url}
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    })
+
+
+if __name__ == "__main__":
+    app.run(debug=True, host="0.0.0.0", port=5000)
